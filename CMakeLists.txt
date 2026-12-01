@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
 project(c-export-symbols
     VERSION 1.0.0
     LANGUAGES CXX
@@ -26,6 +26,11 @@ else()
 endif()
 include(${CMAKE_CURRENT_BINARY_DIR}/cmake/CPM.cmake)
 include(FetchContent)
+
+if(CMAKE_POLICY_VERSION_MINIMUM VERSION_LESS_EQUAL 3.5)
+  message(WARNING "CMake Policy min. <=3.5 is deprecated")
+  set(CMAKE_POLICY_VERSION_MINIMUM VERSION 3.20)
+endif()
 
 FetchContent_Declare(
     json
