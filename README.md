@@ -1,4 +1,8 @@
-# C-Export-Symbol
+# C-Export-Symbols
+
+> [!WARNING]
+> This port of c-export-symbols will not be maintained anymore as CI Keeps failing. I Have high hopes of Rust port
+> Im so sorry but i had to do. The only tradeoff is that rust will use 100% Of cpu but it aint my problem 
 
 A simple command-line tool that automatically generates C export headers from your C source files using **libclang**.
 
@@ -26,7 +30,8 @@ Instead of passing dozens of command-line flags, configure the project using a J
 }
 ```
 
-> **Note:** It is recommended to add this configuration file to your `.gitignore` if it contains project-specific paths.
+> [!NOTE] 
+> It is recommended to add this configuration file to your `.gitignore` if it contains project-specific paths.
 
 Generate the export headers using:
 
