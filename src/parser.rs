@@ -41,7 +41,6 @@
 
 use clang_sys::*;
 use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
 use std::path::Path;
 use std::ptr;
 use std::sync::OnceLock;
@@ -58,7 +57,7 @@ pub fn init_libclang() -> Result<(), String> {
     LOAD_LIBCLANG
         .get_or_init(|| {
             // `clang_sys::load()` locates and loads libclang dynamically (runtime feature).
-            unsafe { load() }.map(|_| ()).map_err(|e| {
+            load().map(|_| ()).map_err(|e| {
                 format!(
                     "error: failed to load libclang: {e}. Ensure libclang is installed and discoverable (set LIBCLANG_PATH or PATH/LD_LIBRARY_PATH/DYLD_LIBRARY_PATH as appropriate)."
                 )
@@ -325,7 +324,6 @@ extern "C" fn visitor(
 
 fn extract_signature(tu: CXTranslationUnit, cursor: CXCursor) -> Result<Option<String>, String> {
     let extent = cursor_extent(cursor);
-    let start_loc = range_start(extent);
     let body = find_function_body(cursor);
 
     let end_loc = if !cursor_is_null(body) {
