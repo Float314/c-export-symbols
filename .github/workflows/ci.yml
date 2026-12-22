@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, rust-port ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+            artifact: c-export-symbols-linux-x64
+            binary: c-export-symbols
+          - os: macos-latest
+            arch: arm64
+            artifact: c-export-symbols-macos-arm64
+            binary: c-export-symbols
+          - os: windows-latest
+            arch: x64
+            artifact: c-export-symbols-windows-x64.exe
+            binary: c-export-symbols.exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install libclang (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev libclang-dev clang
+          echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
+          # Fallback: discover libclang if llvm-18 path differs
+          if [ ! -e "/usr/lib/llvm-18/lib/libclang.so" ]; then
+            found="$(ldconfig -p | awk '/libclang\.so/{print $4; exit}')"
+            if [ -n "$found" ]; then
+              echo "LIBCLANG_PATH=$(dirname "$found")" >> "$GITHUB_ENV"
+            fi
+          fi
+          echo "LLVM_CONFIG_PATH=$(command -v llvm-config || true)" >> "$GITHUB_ENV"
+
+      - name: Install libclang (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew update >/dev/null
+          brew install llvm
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          echo "LIBCLANG_PATH=${LLVM_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib:${DYLD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "${LLVM_PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "LLVM_CONFIG_PATH=${LLVM_PREFIX}/bin/llvm-config" >> "$GITHUB_ENV"
+
+      - name: Install libclang (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          if (!(Test-Path "$llvmBin\libclang.dll")) {
+            $found = Get-ChildItem "C:\Program Files\LLVM" -Recurse -Filter libclang.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $llvmBin = $found.DirectoryName }
+          }
+          echo "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "$llvmBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          # Make sure clang can find builtin headers (stddef.h etc.)
+          $clangRoot = "C:\Program Files\LLVM\lib\clang"
+          if (Test-Path $clangRoot) {
+            Get-ChildItem $clangRoot -Directory | ForEach-Object { Write-Host "Found clang resource dir:" $_.FullName }
+          }
+
+      - name: Show clang/libclang info (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -x
+          which clang || true
+          clang --version || true
+          ls -la "${LIBCLANG_PATH}" || true
+
+      - name: Show clang/libclang info (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          where.exe clang
+          clang --version
+          Get-ChildItem "$env:LIBCLANG_PATH" -Filter "*clang*" | Select-Object -First 20 | Format-Table Name,Length
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+
+      - name: Cargo fmt
+        run: cargo fmt --all --check
+
+      - name: Cargo clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Cargo test
+        run: cargo test --all-targets -- --nocapture
+
+      - name: Cargo build (release)
+        run: cargo build --release --verbose
+
+      - name: Smoke test CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/c-export-symbols || true
+          mkdir -p smoke_out
+          cat > smoke.json <<JSON
+          {"files":["tests/fixtures/simple.c"],"exports-symbol-directory":"smoke_out"}
+          JSON
+          ./target/release/c-export-symbols export smoke.json
+          cat smoke_out/simple.h
+
+      - name: Smoke test CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\target\release\c-export-symbols.exe
+          if ($LASTEXITCODE -ne 1) { throw "Expected exit code 1 for usage" }
+          New-Item -ItemType Directory -Force -Path smoke_out | Out-Null
+          @'
+          {"files":["tests/fixtures/simple.c"],"exports-symbol-directory":"smoke_out"}
+          '@ | Set-Content -Path smoke.json -Encoding utf8
+          .\target\release\c-export-symbols.exe export smoke.json
+          if ($LASTEXITCODE -ne 0) { throw "Smoke test failed" }
+          Get-Content smoke_out/simple.h
+
+      - name: Upload release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
